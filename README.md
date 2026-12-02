@@ -6,8 +6,6 @@
 
 可在本地运行或部署到 Cloudflare Pages 的商品图创作工作台。上传一张商品图，选择画幅和场景，就能生成商品展示图或使用场景图。
 
-![FRAME 商品图工作室首页预览](frame-studio-preview.svg)
-
 一个创作输入框、Chat 对话流、真实 Dify 节点进度、图片墙预览和逐张下载。页面里没有 Dify iframe。本机密钥加密保存，线上密钥由 Cloudflare Secret 管理。两者都留在服务端。
 
 ## 功能
