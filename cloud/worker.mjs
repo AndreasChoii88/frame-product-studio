@@ -1,4 +1,5 @@
 import {generateBatch,buildRuns} from '../server/generation.mjs';
+import {accessConfigured,browserOwner,unlockBrowser} from './access.mjs';
 import {assets} from './assets.generated.mjs';
 const BASE='https://api.dify.ai/v1';
 const uuid=()=>crypto.randomUUID();
@@ -17,11 +18,19 @@ function safeError(value){
  if(/暂未找到|尚无图片|等待超过/.test(s))return '云端结果尚未就绪，请稍后恢复结果。';
  return '生成服务暂时未完成任务，请稍后恢复结果或重试。';
 }
+const nodeTitles = new Map([
+ ['start','正在读取商品和生成参数'],['llm','正在构思场景与生成提示'],
+ ['tool','正在调用图片生成工具'],['http-request','正在等待外部生成服务'],
+ ['answer','正在整理图片结果'],['end','正在汇总创作结果'],['code','正在处理生成参数'],
+ ['template-transform','正在组织场景描述'],['if-else','正在选择生成分支'],
+ ['iteration','正在处理这一组画面'],['loop','正在处理这一组画面']
+]);
+const nodeTitle=data=>nodeTitles.get(data.node_type)||'正在处理创作步骤';
 function imageType(b){if(b[0]===137&&b[1]===80&&b[2]===78&&b[3]===71)return 'png';if(b[0]===255&&b[1]===216&&b[2]===255)return 'jpg';if(b[0]===82&&b[1]===73&&b[2]===70&&b[3]===70&&b[8]===87&&b[9]===69&&b[10]===66&&b[11]===80)return 'webp';return null;}
 const mime=ext=>ext==='jpg'?'image/jpeg':`image/${ext}`;
 const publicJob=j=>({id:j.id,threadId:j.threadId,prompt:j.prompt,ratio:j.ratio,scene:j.scene,count:j.count,status:j.status,stage:j.stage,steps:j.steps,createdAt:j.createdAt,attemptStartedAt:j.attemptStartedAt,completedAt:j.completedAt,sourceUrl:j.sourceUrl,uploadBytes:j.uploadBytes,error:j.error,warning:j.warning,answer:'',runs:j.runs?.map(r=>({id:r.id,index:r.index,status:r.status,scene:r.scene})),images:j.images.map(({file,hash,runId,...i})=>i)});
 async function dify(env,path,options={}){
- const r=await fetch(BASE+path,{...options,headers:{...options.headers,Authorization:`Bearer ${env.DIFY_API_KEY}`},signal:options.signal||AbortSignal.timeout(60000)});
+ const r=await fetch(BASE+path,{...options,redirect:'error',headers:{...options.headers,Authorization:`Bearer ${env.DIFY_API_KEY}`},signal:options.signal||AbortSignal.timeout(60000)});
  if(!r.ok)throw Error(r.status===429?'429':`Dify 请求失败 ${r.status}`);
  return r;
 }
@@ -52,10 +61,10 @@ async function streamJob(env,id,owner,ctx){
    if(claimed){
     row=await owned(env,id,owner);const job=JSON.parse(row.document);let chain=Promise.resolve();let lastSave=0;
     const persist=()=>{const document=JSON.stringify(job),status=job.status;chain=chain.then(()=>env.DB.prepare('UPDATE jobs SET document=?,status=?,updated=?,lease_until=? WHERE id=? AND lease=?').bind(document,status,Date.now(),Date.now()+45000,id,lease).run());return chain;};
-    const publish=()=>{const message=publicJob(job);void send(message);if(Date.now()-lastSave>500||job.status!=='running'||job.runs?.some(r=>r.query&&!r.workflowRunId)){lastSave=Date.now();return persist();}return chain;};
+    const publish=()=>{void send(job);if(Date.now()-lastSave>500||job.status!=='running'||job.runs?.some(r=>r.query&&!r.workflowRunId)){lastSave=Date.now();return persist();}return chain;};
     const step=(job,title,state='running',stepId=title)=>{const prev=job.steps.find(s=>s.id===stepId);if(prev)Object.assign(prev,{title,state});else job.steps.push({id:stepId,title,state,time:Date.now()});if(state==='running')job.stage=title;return publish();};
     const timer=setInterval(()=>{void persist();if(!disconnected)void writer.write(encoder.encode(': heartbeat\n\n')).catch(()=>{disconnected=true;});},10000);
-    try{await generateBatch(job,{publish,step,hash,dify:(p,o)=>dify(env,p,o),downloadImage,safeError,
+    try{await generateBatch(job,{publish,step,hash,dify:(p,o)=>dify(env,p,o),downloadImage,safeError,nodeTitle,
      readSource:async file=>new Uint8Array(await(await env.BUCKET.get(`images/${file}`)).arrayBuffer()),
      saveFile:(file,bytes)=>env.BUCKET.put(`images/${file}`,bytes,{httpMetadata:{contentType:mime(file.split('.').at(-1))}})
     },job.mode||'generate');await persist();await send(job);}
@@ -73,26 +82,49 @@ async function streamJob(env,id,owner,ctx){
 async function route(request,env,ctx){
  const url=new URL(request.url),p=url.pathname;
  if(!p.startsWith('/api/')){
+  if(__FRAME_PAGES__)return env.ASSETS.fetch(request);
   const file=assets[p==='/'?'/index.html':p];if(!file)return new Response('Not found',{status:404});
   return new Response(Uint8Array.from(atob(file.body),c=>c.charCodeAt(0)),{headers:{...security,'Content-Type':file.type,'Cache-Control':p.startsWith('/assets/')?'public,max-age=31536000,immutable':'public,max-age=300','Content-Security-Policy':"default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"}});
  }
  const origin=request.headers.get('origin');
  if((origin&&origin!==url.origin)||request.headers.get('sec-fetch-site')==='cross-site')fail(403,'不允许跨站请求');
  if(!['GET','HEAD'].includes(request.method)&&request.headers.get('X-Studio-Request')!=='1')fail(403,'请求来源无效');
- // Sites dispatch validates these headers. No email or IP is stored by this app.
- const identity=request.headers.get('oai-authenticated-user-id');
- const owner=identity?await hash(encoder.encode(identity)):null;const quota=limits(env);
- if(p==='/api/health')return json({ready:!!env.DIFY_API_KEY,hosted:true,authenticated:!!owner,dailyLimit:quota.user});
+ const quota=limits(env);
+ if(__FRAME_PAGES__&&p==='/api/access'&&request.method==='POST'){
+  if(origin!==url.origin)fail(403,'请求来源无效');
+  const result=await unlockBrowser(request,env);
+  if(!result.cookie)fail(result.status,result.error);
+  return Response.json({authenticated:true},{headers:{...security,'Set-Cookie':result.cookie}});
+ }
+ let owner;
+ if(__FRAME_PAGES__)owner=await browserOwner(request,env);
+ else {
+  // Sites dispatch validates its identity header before forwarding the request.
+  const identity=request.headers.get('oai-authenticated-user-id');
+  owner=identity?await hash(encoder.encode(identity)):null;
+ }
+ const configured=!!(env.DIFY_API_KEY&&env.DB&&env.BUCKET&&(!__FRAME_PAGES__||accessConfigured(env)));
+ if(p==='/api/health')return json({ready:configured,hosted:true,authenticated:!!owner,dailyLimit:quota.user,authMode:__FRAME_PAGES__?'access-code':'chatgpt'});
  if(p==='/api/jobs'&&request.method==='GET'){
-  if(!owner)return json([]);
+  if(!owner||!env.DB)return json([]);
   const result=await env.DB.prepare('SELECT document FROM jobs WHERE owner=? ORDER BY created DESC LIMIT 100').bind(owner).all();
   return json(result.results.reverse().map(r=>publicJob(JSON.parse(r.document))));
  }
- if(!owner)fail(401,'请先使用 ChatGPT 登录，再开始生成。');
- if(!env.DIFY_API_KEY)fail(503,'工作室尚未配置生成服务，请稍后再试。');
+ if(!owner)fail(401,__FRAME_PAGES__?'请先输入访问码，再开始生成。':'请先使用 ChatGPT 登录，再开始生成。');
+ if(!configured)fail(503,'工作室尚未配置生成服务，请稍后再试。');
  if(p==='/api/generate'&&request.method==='POST'){
   if(Number(request.headers.get('content-length')||0)>3100000)fail(413,'上传图片不能超过 3 MB');
-  const form=await request.formData(),file=form.get('image');
+  if(!request.body)fail(400,'请上传商品图');
+  let received=0;
+  const body=request.body.pipeThrough(new TransformStream({transform(chunk,controller){
+   received+=chunk.byteLength;
+   if(received>3100000)throw Error('upload limit');
+   controller.enqueue(chunk);
+  }}));
+  let form;
+  try{form=await new Response(body,{headers:{'Content-Type':request.headers.get('Content-Type')||''}}).formData();}
+  catch{fail(received>3100000?413:400,received>3100000?'上传图片不能超过 3 MB':'无法读取上传的商品图');}
+  const file=form.get('image');
   if(!(file instanceof File)||file.size>3000000||file.size===0)fail(400,'请上传 3 MB 以内的商品图');
   const bytes=new Uint8Array(await file.arrayBuffer()),extension=imageType(bytes);if(!extension)fail(400,'请选择 JPG、PNG 或 WebP 图片');
   const ratio=form.get('ratio'),scene=form.get('scene'),count=Number(form.get('count')),prompt=String(form.get('prompt')||''),threadId=form.get('threadId');
