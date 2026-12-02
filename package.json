@@ -10,7 +10,8 @@
     "key:setup": "node scripts/setup-secret.mjs",
     "build:cloud": "node scripts/build-cloud.mjs",
     "db:generate": "drizzle-kit generate",
-    "preview:cloud": "wrangler dev --config cloud/wrangler.jsonc --port 3100"
+    "preview:cloud": "wrangler dev --config cloud/wrangler.jsonc --port 3100",
+    "build:cloudflare": "node scripts/build-cloud.mjs --pages"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",

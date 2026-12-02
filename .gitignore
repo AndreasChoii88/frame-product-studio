@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.secrets/
+.data/
+.env*
+!.env.example
+artifacts/
+.DS_Store
+*.log
+.hosting/
+.wrangler/
+.dev.vars
+.openai/

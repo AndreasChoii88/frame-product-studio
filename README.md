@@ -4,9 +4,9 @@
 
 # FRAME 商品图 Agent
 
-本地运行的商品图创作工作台。上传一张商品图，选择画幅和场景，就能生成商品展示图或使用场景图。
+可在本地运行或部署到 Cloudflare Pages 的商品图创作工作台。上传一张商品图，选择画幅和场景，就能生成商品展示图或使用场景图。
 
-一个创作输入框、Chat 对话流、真实 Dify 节点进度、图片墙预览和逐张下载。页面里没有 Dify iframe。API Key 只加密保存在本机，不会进入前端，也不会进入 Git。
+一个创作输入框、Chat 对话流、真实 Dify 节点进度、图片墙预览和逐张下载。页面里没有 Dify iframe。本机密钥加密保存，线上密钥由 Cloudflare Secret 管理。两者都留在服务端。
 
 ## 功能
 
@@ -45,6 +45,29 @@ npm run build
 npm start
 ```
 
+## 在 Cloudflare Pages 部署
+
+在与 GitHub 关联的 **Pages** 项目中进入 **Settings → Build & deployments**，编辑构建配置。
+
+| 设置 | 值 |
+| --- | --- |
+| Production branch | `main` |
+| Framework preset | None |
+| Root directory | 留空，使用仓库根目录 |
+| Build command | `npm run build:cloudflare` |
+| Build output directory | `dist/cloudflare-pages` |
+
+构建目录包含 Vite 编译后的页面与 `_worker.js`。`.node-version` 为构建指定 Node.js 24。不要把仓库根目录作为发布目录，否则 Pages 会把尚未编译的 `index.html` 当作首页。
+
+在线生图需要在 Pages 的**生产环境**配置以下绑定：
+
+1. 创建 D1 数据库，将其绑定为 `DB`，并在 D1 控制台执行 [`drizzle/0000_hot_bruce_banner.sql`](drizzle/0000_hot_bruce_banner.sql)。
+2. 创建私有 R2 桶，将其绑定为 `BUCKET`。
+3. 在 **Variables and Secrets** 中以加密 Secret 设置 `DIFY_API_KEY` 和 `FRAME_ACCESS_CODE`。访问码可以用 `openssl rand -hex 24` 生成。
+4. 保存后重新部署 `main`。打开生产网址，确认 `/api/health` 返回 JSON 且 `ready` 为 `true`，再在首页输入访问码，使用示例照片生成一张并下载。
+
+主页可以公开浏览，生图需要访问码。默认每个浏览器会话每天最多生成 8 张，全站每天最多 40 张。上传的商品图与提示词由 Dify 处理，图片和历史分别保存在私有 R2 与 D1 中。 [Pages 构建设置](https://developers.cloudflare.com/pages/configuration/build-configuration/) · [存储绑定和 Secret](https://developers.cloudflare.com/pages/functions/bindings/)
+
 ## 使用说明
 
 1. 打开页面，上传商品图，也可点击“试试这张相机商品图”。样张位于 `public/assets/nikon-camera.png`。
@@ -64,7 +87,7 @@ npm start
 - `.data/` 保存生成记录、商品原图和结果，不会提交到 Git。
 - 服务端不暴露 `.secrets/`、`.data/`、服务器源码和环境文件。
 - 远端结果只允许公开 HTTPS 地址，并拒绝私有网络和危险重定向。
-- 本项目按本地单机使用设计，没有实现公网账号体系、计费或多人管理。
+- 线上生成使用访问码和签名会话，不需要提供邮箱。
 
 ## 项目结构
 
