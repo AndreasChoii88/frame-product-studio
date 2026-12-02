@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
+  <rect width="1280" height="640" fill="#141615"/>
+  <g transform="translate(160 220) scale(2.4)">
+    <rect width="80" height="80" rx="22" fill="#D5F875"/>
+    <path d="M23 56V24h29v8H32v8h16v8H32v8h-9Z" fill="#171B18"/>
+    <path d="M55 43v13H42" stroke="#171B18" stroke-width="4" stroke-linecap="square"/>
+    <path d="m59 16 1.9 5.1L66 23l-5.1 1.9L59 30l-1.9-5.1L52 23l5.1-1.9L59 16Z" fill="#171B18"/>
+  </g>
+  <text x="400" y="328" font-family="Geist, Inter, DM Sans, sans-serif" font-size="120" font-weight="700" letter-spacing="-6" fill="#F3F5EC">frame<tspan fill="#D5F875">.</tspan></text>
+  <text x="400" y="388" font-family="Geist, Inter, DM Sans, sans-serif" font-size="26" letter-spacing="6" fill="#B3BBAF">PRODUCT STUDIO</text>
+  <text x="400" y="448" font-family="Noto Sans CJK SC, Noto Sans SC, sans-serif" font-size="28" fill="#939D90">本地商品图创作工作台</text>
+</svg>
