@@ -7,7 +7,7 @@ export function buildRuns(job){
 }
 // The published Chatflow generates one final image reliably per run. Fan out count=1
 // requests (at most two at a time) instead of treating echoed input files as results.
-export async function generateBatch(job,{publish,step,readSource,saveFile,hash,dify,downloadImage,safeError},mode='generate') {
+export async function generateBatch(job,{publish,step,readSource,saveFile,hash,dify,downloadImage,safeError,nodeTitle=data=>safeError(data.title||'处理生成任务')},mode='generate') {
   job.status='running';job.attemptStartedAt=Date.now();delete job.error;delete job.warning;delete job.completedAt;
   let buffer;
   const update=()=>{
@@ -57,9 +57,9 @@ export async function generateBatch(job,{publish,step,readSource,saveFile,hash,d
       if(event.message_id)run.messageId=event.message_id;
       if(event.workflow_run_id)run.workflowRunId=event.workflow_run_id;
       if(event.event==='workflow_started'){started=true;mark(run,'已开始创作','done','connect');}
-      if(event.event==='node_started')mark(run,safeError(event.data.title||'处理生成任务'),'running',event.data.id||event.data.node_id);
+      if(event.event==='node_started')mark(run,nodeTitle(event.data),'running',event.data.id||event.data.node_id);
       if(event.event==='node_finished'){
-        mark(run,safeError(event.data.title||'处理生成任务'),event.data.status==='failed'?'error':'done',event.data.id||event.data.node_id);
+        mark(run,nodeTitle(event.data),event.data.status==='failed'?'error':'done',event.data.id||event.data.node_id);
         // Never consume Start outputs: these are the user's uploaded product image.
         if(event.data.status!=='failed'&&event.data.node_type!=='start')findImages(event.data.outputs,urls);
         if(event.data.status==='failed')run.nodeError=safeError(event.data.error||'图片生成步骤失败');
